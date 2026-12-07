@@ -77,3 +77,7 @@ On other macOS versions or unknown chips the breakdown falls back to the SMC SoC
 - `Sources/PowerFlow/StatusBarController.swift` – menu bar item
 - `Sources/PowerFlow/AppSettings.swift`, `SettingsView.swift` – preferences
 - `scripts/make_icon.swift` – renders the app icon
+
+## License
+
+MIT, see [LICENSE](LICENSE).
