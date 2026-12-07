@@ -3,6 +3,7 @@ import SwiftUI
 /// Lightweight line chart of the last few minutes, drawn with a single Canvas pass per sample.
 struct HistoryChart: View {
     var history: History
+    var minutes: Int
 
     private struct Series {
         let name: String
@@ -26,7 +27,7 @@ struct HistoryChart: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 14) {
-                Text("Last \(history.capacity / 60) minutes")
+                Text("Last \(minutes) minutes")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Spacer()

@@ -1,8 +1,27 @@
-# Power Flow
+<p align="center">
+  <img src="docs/icon.png" width="128" height="128" alt="Power Flow icon">
+</p>
 
-A tiny native macOS app (Apple silicon) that shows, live and in watts, where your Mac's power comes
-from and where it goes: wall → adapter loss → Mac → system / battery, as an animated Sankey-style
-flow, plus a 3-minute history chart and a menu bar readout.
+<h1 align="center">Power Flow</h1>
+
+<p align="center">
+  A tiny native macOS app (Apple silicon) that shows, live and in watts, where your Mac's power comes
+  from and where it goes: wall → adapter loss → Mac → system / battery.
+</p>
+
+<p align="center">
+  <img src="docs/screenshot.png" width="720" alt="Power Flow window: animated flow from wall to system and battery, history chart below">
+</p>
+
+## Features
+
+- Animated Sankey-style flow: band width = watts, particle speed = power, direction = charging vs. discharging
+- Live values every second (wall, adapter loss, input V/A, system, battery), battery %, health, cycles
+- History chart (3 / 10 / 30 minutes)
+- Menu bar readout (system, wall, input or battery power)
+- Settings (gear icon, bottom right, or ⌘,): closing behaviour (quit / keep in menu bar /
+  keep in menu bar and hide the Dock icon — default), menu bar item and value, update interval,
+  history length, launch at login
 
 ## Build & run
 
@@ -44,4 +63,5 @@ live flows. Everything is read-only and needs no privileges.
 - `Sources/PowerFlow/FlowDiagram.swift` – node cards and layout
 - `Sources/PowerFlow/HistoryChart.swift` – Canvas history chart
 - `Sources/PowerFlow/StatusBarController.swift` – menu bar item
+- `Sources/PowerFlow/AppSettings.swift`, `SettingsView.swift` – preferences
 - `scripts/make_icon.swift` – renders the app icon

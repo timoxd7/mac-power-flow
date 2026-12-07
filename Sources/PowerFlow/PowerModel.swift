@@ -21,6 +21,15 @@ struct History {
         }
     }
 
+    /// A copy with a new capacity, keeping the newest samples.
+    func resized(to newCapacity: Int) -> History {
+        var h = History(capacity: newCapacity)
+        var all: [PowerSample] = []
+        forEach { _, s in all.append(s) }
+        for s in all.suffix(newCapacity) { h.append(s) }
+        return h
+    }
+
     /// Samples oldest → newest.
     func forEach(_ body: (Int, PowerSample) -> Void) {
         let n = items.count
@@ -47,21 +56,47 @@ final class PowerModel {
     @ObservationIgnored private var windowVisible = true
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
+    @ObservationIgnored private var interval: Double = 0
+
+    private static var historyCapacity: Int {
+        let s = AppSettings.shared
+        return max(10, Int((Double(s.historyMinutes * 60) / s.updateInterval).rounded()))
+    }
+
     init() {
+        backgroundHistory = History(capacity: Self.historyCapacity)
+        history = backgroundHistory
         tick()
-        let t = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick() }
-        }
-        t.tolerance = 0.15
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
+        applySettings()
 
         let nc = NotificationCenter.default
+        observers.append(nc.addObserver(forName: .appSettingsChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applySettings() }
+        })
         for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.willCloseNotification,
                      NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification] {
             observers.append(nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.updateVisibility() }
             })
+        }
+    }
+
+    private func applySettings() {
+        let settings = AppSettings.shared
+        if settings.updateInterval != interval {
+            interval = settings.updateInterval
+            timer?.invalidate()
+            let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.tick() }
+            }
+            t.tolerance = min(0.5, interval * 0.15)
+            RunLoop.main.add(t, forMode: .common)
+            timer = t
+        }
+        let capacity = Self.historyCapacity
+        if capacity != backgroundHistory.capacity {
+            backgroundHistory = backgroundHistory.resized(to: capacity)
+            if windowVisible { publish() }
         }
     }
 
