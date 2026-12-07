@@ -59,12 +59,15 @@ The `PowerTelemetryData` in the IORegistry is only republished every ~30–60 s,
 live flows. Everything is read-only and needs no privileges.
 
 To see every process individually (WindowServer, kernel_task, daemons) instead of the
-"System processes & kernel" remainder, the app can be started as root — settings are then stored
-for root, and it runs as long as the terminal command does:
+"System processes & kernel" remainder, install the optional **process details helper** in
+Settings. It is a tiny read-only launchd daemon (`Sources/PowerFlowHelper`, plain C) that answers one
+request — the energy/CPU-time counters of all processes, which macOS only exposes to root:
 
-```sh
-sudo "build/Power Flow.app/Contents/MacOS/PowerFlow"
-```
+- Installing (admin password) copies it to `/Library/PrivilegedHelperTools/local.powerflow.helper`
+  and registers `/Library/LaunchDaemons/local.powerflow.helper.plist`; uninstalling removes both.
+- It is started by launchd only when Power Flow asks and exits after 30 s idle.
+- It accepts no other input and changes nothing; any local process could query the same counters
+  from it (similar information to what `top` shows).
 
 On macOS 27 the IOReport "Energy Model" CPU/DRAM/ANE counters are only refreshed for entitled
 samplers (they look frozen to everyone else), so the SoC breakdown reads the ungated AppleCLPC
@@ -83,7 +86,9 @@ On other macOS versions or unknown chips the breakdown falls back to the SMC SoC
 
 ## Layout
 
-- `Sources/CSMC` – minimal read-only SMC client and AppleCLPC energy reader (C)
+- `Sources/CSMC` – minimal read-only SMC client, AppleCLPC energy reader, helper protocol (C)
+- `Sources/PowerFlowHelper` – optional privileged helper (C)
+- `Sources/PowerFlow/HelperManager.swift` – helper install / uninstall / XPC client
 - `Sources/PowerFlow/PowerReader.swift` – sampling
 - `Sources/PowerFlow/PowerModel.swift` – 1 Hz model, history ring buffer, visibility gating
 - `Sources/PowerFlow/FlowLayerView.swift` – Core Animation flow bands and particles

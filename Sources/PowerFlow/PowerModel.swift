@@ -142,7 +142,21 @@ final class PowerModel {
         }
         let cpu = s.components.first { $0.kind == .cpu }?.watts ?? 0
         let gpu = s.components.first { $0.kind == .gpu }?.watts ?? 0
-        guard let interval = processMonitor.measure(cpuWatts: cpu, gpuWatts: gpu) else { return }
+        let helper = HelperManager.shared
+        if helper.isAvailable {
+            helper.sample { [weak self] readings in
+                guard let self else { return }
+                // Fall back to local counters for this tick if the helper didn't answer.
+                self.record(self.processMonitor.measure(cpuWatts: cpu, gpuWatts: gpu, readings: readings))
+                if readings == nil { helper.refresh() }
+            }
+        } else {
+            record(processMonitor.measure(cpuWatts: cpu, gpuWatts: gpu))
+        }
+    }
+
+    private func record(_ interval: ProcessMonitor.Interval?) {
+        guard let interval, AppSettings.shared.showProcesses else { return }
         processIntervals.append(interval)
         // Keep just enough history for the longest window.
         let maxWindow = AppSettings.processWindows.last!.seconds

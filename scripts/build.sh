@@ -20,6 +20,10 @@ done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
 cp "$(swift build -c release --show-bin-path)/PowerFlow" "$APP/Contents/MacOS/PowerFlow"
+cp "$(swift build -c release --show-bin-path)/PowerFlowHelper" "$APP/Contents/MacOS/PowerFlowHelper"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+cp Resources/local.powerflow.helper.plist "$APP/Contents/Resources/"
+# Nested code first, then the app.
+codesign --force --sign - --timestamp=none --identifier local.powerflow.helper "$APP/Contents/MacOS/PowerFlowHelper"
 codesign --force --sign - --timestamp=none "$APP"
 echo "Built $APP"

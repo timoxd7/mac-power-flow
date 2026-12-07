@@ -33,9 +33,10 @@ struct ProcessSnapshot: Equatable {
 /// - GPU: the measured GPU power, split by each process's share of GPU time
 ///   (`AppUsage.accumulatedGPUTime` of the GPU driver's user clients).
 final class ProcessMonitor {
-    private struct CPUState { var energy: UInt64; var cpuTime: UInt64 }
+    /// Cumulative per-process counters (energy in nJ, CPU time in mach units).
+    struct Counters { var energy: UInt64; var cpuTime: UInt64 }
 
-    private var previousCPU: [pid_t: CPUState] = [:]
+    private var previousCPU: [pid_t: Counters] = [:]
     private var previousGPU: [pid_t: UInt64] = [:]
     private var lastTime: UInt64 = 0
     private var pids = [pid_t](repeating: 0, count: 4096)
@@ -71,13 +72,21 @@ final class ProcessMonitor {
 
     /// Measures the interval since the previous call. `cpuWatts` / `gpuWatts` are the measured
     /// SoC totals for that interval; GPU power is split by GPU time share.
-    func measure(cpuWatts: Double, gpuWatts: Double) -> Interval? {
+    /// `readings`: counters for all processes from the privileged helper; nil reads locally
+    /// (own processes only).
+    func measure(cpuWatts: Double, gpuWatts: Double, readings: [pid_t: Counters]? = nil) -> Interval? {
         let now = mach_absolute_time()
         let seconds = lastTime == 0 ? 0 : Double(now - lastTime) * timebase / 1e9
         lastTime = now
 
+        let (currentCPU, unreadable) = readings.map { ($0, 0) } ?? readLocally()
+        return finish(seconds: seconds, currentCPU: currentCPU, unreadable: unreadable,
+                      cpuWatts: cpuWatts, gpuWatts: gpuWatts)
+    }
+
+    private func readLocally() -> ([pid_t: Counters], Int) {
         let count = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size)))
-        var currentCPU: [pid_t: CPUState] = [:]
+        var currentCPU: [pid_t: Counters] = [:]
         currentCPU.reserveCapacity(count)
         var unreadable = 0
         for i in 0..<max(0, min(count, pids.count)) {
@@ -90,12 +99,17 @@ final class ProcessMonitor {
                 }
             }
             if ok {
-                currentCPU[pid] = CPUState(energy: info.ri_energy_nj, cpuTime: info.ri_user_time + info.ri_system_time)
+                currentCPU[pid] = Counters(energy: info.ri_energy_nj, cpuTime: info.ri_user_time + info.ri_system_time)
             } else {
                 unreadable += 1
             }
         }
 
+        return (currentCPU, unreadable)
+    }
+
+    private func finish(seconds: Double, currentCPU: [pid_t: Counters], unreadable: Int,
+                        cpuWatts: Double, gpuWatts: Double) -> Interval? {
         let currentGPU = gpuTimes()
         defer {
             previousCPU = currentCPU

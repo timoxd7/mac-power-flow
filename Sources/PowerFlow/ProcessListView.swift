@@ -220,8 +220,13 @@ private struct UnattributedRow: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .frame(width: 16, height: 16)
-                Text("System processes & kernel").lineLimit(1)
-                Text("\(count) not readable without root").foregroundStyle(.secondary).lineLimit(1)
+                if count > 0 {
+                    Text("System processes & kernel").lineLimit(1)
+                    Text("\(count) not readable without the helper").foregroundStyle(.secondary).lineLimit(1)
+                } else {
+                    Text("Unattributed CPU").lineLimit(1)
+                    Text("kernel work & measurement difference").foregroundStyle(.secondary).lineLimit(1)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Text("").frame(width: ProcessRow.pidWidth)
@@ -242,6 +247,6 @@ private struct UnattributedRow: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 3)
         .background(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.secondary.opacity(0.2), style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
-        .help("CPU power of processes owned by root or other users (WindowServer, kernel_task, daemons). macOS only exposes their energy to root, so it is shown as the measured CPU total minus everything attributed above.")
+        .help("Measured CPU power minus everything attributed to individual processes. Without the helper this is mostly processes owned by root (WindowServer, kernel_task, daemons), whose energy macOS only exposes to root. Install the helper in Settings to see them individually.")
     }
 }
