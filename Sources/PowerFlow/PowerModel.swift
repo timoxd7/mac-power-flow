@@ -46,6 +46,10 @@ final class PowerModel {
     private(set) var history = History(capacity: 180)
     /// Largest flow seen recently; used to scale band widths.
     private(set) var scale: Double = 60
+    /// Per-process attribution; only sampled while the process panel is shown and visible.
+    private(set) var processes = ProcessSnapshot()
+    private(set) var processesReady = false
+    @ObservationIgnored private let processMonitor = ProcessMonitor()
 
     @ObservationIgnored var onSample: ((PowerSample) -> Void)?
     @ObservationIgnored private(set) var latest = PowerSample()
@@ -116,6 +120,28 @@ final class PowerModel {
         scale = backgroundScale
     }
 
+    private func sampleProcesses(_ s: PowerSample) {
+        guard AppSettings.shared.showProcesses, windowVisible else {
+            if processesReady {
+                processMonitor.reset()
+                processesReady = false
+                processes = ProcessSnapshot()
+            }
+            return
+        }
+        let cpu = s.components.first { $0.kind == .cpu }?.watts ?? 0
+        let gpu = s.components.first { $0.kind == .gpu }?.watts ?? 0
+        if let snapshot = processMonitor.sample(cpuWatts: cpu, gpuWatts: gpu) {
+            processes = snapshot
+            processesReady = true
+        }
+    }
+
+    /// Called when the panel is opened so the first numbers appear after one interval.
+    func processPanelChanged() {
+        sampleProcesses(latest)
+    }
+
     private func tick() {
         let s = reader.read()
         latest = s
@@ -126,5 +152,6 @@ final class PowerModel {
         backgroundScale = target > backgroundScale ? target : backgroundScale * 0.98 + target * 0.02
         onSample?(s)
         if windowVisible { publish() }
+        sampleProcesses(s)
     }
 }

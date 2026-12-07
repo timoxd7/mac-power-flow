@@ -60,6 +60,8 @@ final class AppSettings {
     /// Seconds between samples.
     var updateInterval: Double { didSet { save("updateInterval", updateInterval) } }
     var historyMinutes: Int { didSet { save("historyMinutes", historyMinutes) } }
+    /// Whether the per-process panel is expanded (remembered across launches).
+    var showProcesses: Bool { didSet { save("showProcesses", showProcesses) } }
 
     /// The menu bar item is required whenever closing the window keeps the app running,
     /// otherwise there would be no way back to it.
@@ -73,6 +75,7 @@ final class AppSettings {
         updateInterval = [1, 2, 5].contains(interval) ? interval : 1
         let minutes = defaults.integer(forKey: "historyMinutes")
         historyMinutes = [3, 10, 30].contains(minutes) ? minutes : 3
+        showProcesses = defaults.bool(forKey: "showProcesses")
     }
 
     private func save(_ key: String, _ value: Any) {

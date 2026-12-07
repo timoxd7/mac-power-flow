@@ -20,6 +20,9 @@
 - System power split into components: CPU, GPU, Neural Engine, memory (DRAM), memory controller,
   other SoC (fabric, media), display backlight, rest of system — each with watts and share
 - Live values every second (wall, adapter loss, input V/A, system, battery), battery %, health, cycles
+- Per-process power (list icon, bottom right): expands the window with a live list of which processes
+  the power flows into — measured CPU watts per process, GPU watts split by GPU time, plus the CPU
+  power of root/system processes that macOS doesn't expose per process without root
 - History chart (3 / 10 / 30 minutes)
 - Menu bar readout (system, wall, input or battery power)
 - Settings (gear icon, bottom right, or ⌘,): closing behaviour (quit / keep in menu bar /
@@ -45,6 +48,8 @@ Requires Xcode / Swift 6 command line tools, macOS 14+.
 | CPU, GPU, Neural Engine, DRAM, memory controller, SoC package | `AppleCLPC` energy reports via IOReport | live, 1 s |
 | Display backlight | SMC `PDBR` | live, 1 s |
 | Rest of system | system − SoC package − display | live, 1 s |
+| Per-process CPU | `proc_pid_rusage` `ri_energy_nj` (own processes; root processes are summed as a remainder) | live, while the panel is open |
+| Per-process GPU | CLPC GPU power × each process's share of `accumulatedGPUTime` (GPU driver user clients) | live, while the panel is open |
 | Adapter loss | `AppleSmartBattery` `AdapterEfficiencyLoss / SystemPowerIn` ratio × live input | ratio every 5 s |
 | Adapter name, %, health, cycles, time remaining | `AppleSmartBattery` IORegistry | 5 s, and immediately on plug/unplug |
 
@@ -75,6 +80,7 @@ On other macOS versions or unknown chips the breakdown falls back to the SMC SoC
 - `Sources/PowerFlow/FlowDiagram.swift` – node cards and layout
 - `Sources/PowerFlow/HistoryChart.swift` – Canvas history chart
 - `Sources/PowerFlow/StatusBarController.swift` – menu bar item
+- `Sources/PowerFlow/ProcessMonitor.swift`, `ProcessListView.swift` – per-process power
 - `Sources/PowerFlow/AppSettings.swift`, `SettingsView.swift` – preferences
 - `scripts/make_icon.swift` – renders the app icon
 

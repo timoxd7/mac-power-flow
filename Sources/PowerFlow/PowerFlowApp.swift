@@ -91,7 +91,7 @@ struct PowerFlowApp: App {
     var body: some Scene {
         Window("Power Flow", id: "main") {
             ContentView(model: delegate.model)
-                .frame(minWidth: 980, minHeight: 600)
+                .frame(minWidth: 980, minHeight: AppSettings.shared.showProcesses ? 600 + ProcessPanel.minHeight : 600)
         }
         .defaultSize(width: 1020, height: 660)
         .windowResizability(.contentMinSize)
@@ -128,9 +128,17 @@ struct ContentView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
 
+            if AppSettings.shared.showProcesses {
+                Divider()
+                ProcessListView(snapshot: model.processes, ready: model.processesReady, systemWatts: s.system)
+                    .frame(minHeight: ProcessPanel.minHeight)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+            }
+
             Divider()
 
-            StatsFooter(sample: s)
+            StatsFooter(sample: s, model: model)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
         }
@@ -143,19 +151,66 @@ struct ContentView: View {
     }
 }
 
+/// Expanding / collapsing the process panel grows / shrinks the window downwards.
+@MainActor
+enum ProcessPanel {
+    static let minHeight: CGFloat = 220
+    static let height: CGFloat = 320
+
+    static func toggle(model: PowerModel) {
+        let settings = AppSettings.shared
+        let expand = !settings.showProcesses
+        guard let window = WindowOpener.mainWindow else {
+            settings.showProcesses = expand
+            model.processPanelChanged()
+            return
+        }
+        var frame = window.frame
+        if expand {
+            frame.size.height += height
+            frame.origin.y -= height
+            if let visible = window.screen?.visibleFrame, frame.minY < visible.minY {
+                frame.origin.y = visible.minY
+                frame.size.height = min(frame.height, visible.height)
+                frame.origin.y = max(visible.minY, min(frame.origin.y, visible.maxY - frame.height))
+            }
+            window.setFrame(frame, display: true, animate: true)
+            settings.showProcesses = true
+        } else {
+            settings.showProcesses = false
+            frame.size.height -= height
+            frame.origin.y += height
+            DispatchQueue.main.async { window.setFrame(frame, display: true, animate: true) }
+        }
+        model.processPanelChanged()
+    }
+}
+
 struct StatsFooter: View {
     var sample: PowerSample
+    var model: PowerModel
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         let s = sample
-        HStack(spacing: 18) {
+        HStack(spacing: 14) {
             stat("Input", s.adapterConnected && s.inputVolts > 0
                  ? String(format: "%.1f V × %.2f A", s.inputVolts, s.inputAmps) : "—")
             stat("Battery", String(format: "%.2f V × %+.2f A", s.batteryVolts, s.batteryAmps))
             if s.healthPercent > 0 { stat("Health", "\(s.healthPercent) %") }
             if s.cycleCount > 0 { stat("Cycles", "\(s.cycleCount)") }
             Spacer()
+            let showing = AppSettings.shared.showProcesses
+            Button {
+                ProcessPanel.toggle(model: model)
+            } label: {
+                Image(systemName: showing ? "list.bullet.rectangle.fill" : "list.bullet.rectangle")
+                    .font(.system(size: 13))
+                    .foregroundStyle(showing ? Color.accentColor : .secondary)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(showing ? "Hide processes" : "Show power per process")
             Button {
                 NSApp.activate(ignoringOtherApps: true)
                 openSettings()
