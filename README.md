@@ -6,7 +6,8 @@
 
 <p align="center">
   A tiny native macOS app (Apple silicon) that shows, live and in watts, where your Mac's power comes
-  from and where it goes: wall → adapter loss → Mac → system / battery.
+  from and where it goes: wall → adapter loss → Mac → system / battery → CPU, GPU, Neural Engine,
+  memory, display and the rest.
 </p>
 
 <p align="center">
@@ -16,6 +17,8 @@
 ## Features
 
 - Animated Sankey-style flow: band width = watts, particle speed = power, direction = charging vs. discharging
+- System power split into components: CPU, GPU, Neural Engine, memory (DRAM), memory controller,
+  other SoC (fabric, media), display backlight, rest of system — each with watts and share
 - Live values every second (wall, adapter loss, input V/A, system, battery), battery %, health, cycles
 - History chart (3 / 10 / 30 minutes)
 - Menu bar readout (system, wall, input or battery power)
@@ -39,11 +42,20 @@ Requires Xcode / Swift 6 command line tools, macOS 14+.
 | Input (DC in) | SMC `PDTR`, `VD0R`, `ID0R` | live, 1 s |
 | System | SMC `PSTR` | live, 1 s |
 | Battery | input − system (+ charging / − discharging) | live, 1 s |
+| CPU, GPU, Neural Engine, DRAM, memory controller, SoC package | `AppleCLPC` energy reports via IOReport | live, 1 s |
+| Display backlight | SMC `PDBR` | live, 1 s |
+| Rest of system | system − SoC package − display | live, 1 s |
 | Adapter loss | `AppleSmartBattery` `AdapterEfficiencyLoss / SystemPowerIn` ratio × live input | ratio every 5 s |
 | Adapter name, %, health, cycles, time remaining | `AppleSmartBattery` IORegistry | 5 s, and immediately on plug/unplug |
 
 The `PowerTelemetryData` in the IORegistry is only republished every ~30–60 s, so it is not used for
 live flows. Everything is read-only and needs no privileges.
+
+On macOS 27 the IOReport "Energy Model" CPU/DRAM/ANE counters are only refreshed for entitled
+samplers (they look frozen to everyone else), so the SoC breakdown reads the ungated AppleCLPC
+energy reports instead. Their per-chip report IDs come from the MIT-licensed
+[macmon](https://github.com/vladkens/macmon) and [macpow](https://github.com/k06a/macpow) projects.
+On other macOS versions or unknown chips the breakdown falls back to the SMC SoC rail (`PHPC`).
 
 ## Performance notes
 
@@ -56,7 +68,7 @@ live flows. Everything is read-only and needs no privileges.
 
 ## Layout
 
-- `Sources/CSMC` – minimal read-only SMC client (C)
+- `Sources/CSMC` – minimal read-only SMC client and AppleCLPC energy reader (C)
 - `Sources/PowerFlow/PowerReader.swift` – sampling
 - `Sources/PowerFlow/PowerModel.swift` – 1 Hz model, history ring buffer, visibility gating
 - `Sources/PowerFlow/FlowLayerView.swift` – Core Animation flow bands and particles

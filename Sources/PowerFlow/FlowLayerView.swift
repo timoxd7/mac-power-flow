@@ -3,10 +3,13 @@ import QuartzCore
 import SwiftUI
 
 /// Shared geometry for the diagram so the Core Animation flows and the SwiftUI cards line up.
+/// Columns: Wall | Mac (hub) | System & Battery | components of System.
 struct FlowLayout: Equatable {
     static let card = CGSize(width: 172, height: 74)
     static let smallCard = CGSize(width: 150, height: 50)
-    static let hubSize: CGFloat = 72
+    static let componentCard = CGSize(width: 200, height: 38)
+    static let hubSize: CGFloat = 64
+    static let minSize = CGSize(width: 960, height: 420)
 
     let size: CGSize
     let adapter: CGPoint
@@ -14,19 +17,30 @@ struct FlowLayout: Equatable {
     let system: CGPoint
     let battery: CGPoint
     let loss: CGPoint
+    let components: [CGPoint]
 
-    init(size: CGSize) {
+    init(size: CGSize, componentCount: Int) {
         self.size = size
         let w = size.width, h = size.height
         let pad: CGFloat = 16
         let leftX = pad + Self.card.width / 2
-        let rightX = w - pad - Self.card.width / 2
-        let midY = (h * 0.40).rounded()
+        let componentX = (w - pad - Self.componentCard.width / 2).rounded()
+        let systemX = (componentX - Self.componentCard.width / 2 - 130 - Self.card.width / 2).rounded()
+        let midY = (h * 0.44).rounded()
         adapter = CGPoint(x: leftX, y: midY)
-        hub = CGPoint(x: (w / 2).rounded(), y: midY)
-        system = CGPoint(x: rightX, y: max(Self.card.height / 2 + pad, (h * 0.17).rounded()))
-        battery = CGPoint(x: rightX, y: (h * 0.66).rounded())
-        loss = CGPoint(x: ((leftX + w / 2) / 2).rounded(), y: h - pad - Self.smallCard.height / 2)
+        hub = CGPoint(x: ((leftX + Self.card.width / 2 + systemX - Self.card.width / 2) / 2).rounded(), y: midY)
+        system = CGPoint(x: systemX, y: max(Self.card.height / 2 + pad, (h * 0.26).rounded()))
+        battery = CGPoint(x: systemX, y: (h * 0.72).rounded())
+        loss = CGPoint(x: ((leftX + hub.x) / 2).rounded(), y: h - pad - Self.smallCard.height / 2)
+
+        let n = max(componentCount, 1)
+        let ch = Self.componentCard.height
+        let gap = n > 1 ? min(14, max(4, (h - 2 * pad - CGFloat(n) * ch) / CGFloat(n - 1))) : 0
+        let block = CGFloat(n) * ch + CGFloat(n - 1) * gap
+        let top = max(pad, (h - block) / 2)
+        components = (0..<componentCount).map { i in
+            CGPoint(x: componentX, y: (top + ch / 2 + CGFloat(i) * (ch + gap)).rounded())
+        }
     }
 
     /// Midpoint of the adapter → Mac band, for its label.
@@ -53,6 +67,15 @@ enum Palette {
     static let battery = NSColor(srgbRed: 0.20, green: 0.80, blue: 0.40, alpha: 1)
     static let loss = NSColor(srgbRed: 1.00, green: 0.36, blue: 0.30, alpha: 1)
     static let idle = NSColor.secondaryLabelColor
+
+    static let cpu = NSColor(srgbRed: 0.35, green: 0.62, blue: 1.00, alpha: 1)
+    static let gpu = NSColor(srgbRed: 0.69, green: 0.45, blue: 1.00, alpha: 1)
+    static let ane = NSColor(srgbRed: 1.00, green: 0.42, blue: 0.75, alpha: 1)
+    static let dram = NSColor(srgbRed: 0.20, green: 0.78, blue: 0.75, alpha: 1)
+    static let dcs = NSColor(srgbRed: 0.35, green: 0.85, blue: 0.95, alpha: 1)
+    static let fabric = NSColor(srgbRed: 0.50, green: 0.55, blue: 0.95, alpha: 1)
+    static let display = NSColor(srgbRed: 1.00, green: 0.84, blue: 0.30, alpha: 1)
+    static let rest = NSColor(srgbRed: 0.62, green: 0.65, blue: 0.72, alpha: 1)
 }
 
 extension Color {
@@ -166,6 +189,13 @@ final class FlowLayerView: NSView {
         return p
     }
 
+    static let maxBandWidth: CGFloat = 36
+
+    /// Band thickness for a flow; shared with the layout so stacked bands line up.
+    static func bandWidth(_ watts: Double, scale: Double) -> CGFloat {
+        watts >= 0.1 ? min(maxBandWidth, max(2.5, CGFloat(watts / scale) * maxBandWidth)) : 1.5
+    }
+
     func update(_ specs: [FlowSpec], scale: Double, size: CGSize) {
         let bounds = CGRect(origin: .zero, size: size)
         if links.count != specs.count {
@@ -175,20 +205,19 @@ final class FlowLayerView: NSView {
             if window != nil { links.forEach { $0.ensureAnimation() } }
         }
 
-        let maxWidth: CGFloat = 36
         for (link, spec) in zip(links, specs) {
             let active = spec.watts >= 0.1
-            let width = active ? min(maxWidth, max(3, CGFloat(spec.watts / scale) * maxWidth)) : 1.5
+            let width = Self.bandWidth(spec.watts, scale: scale)
             let dotWidth = min(7, max(2.5, width * 0.36))
             // Points per second the particles travel: grows with power, gently capped.
             let pps = 18 + min(spec.watts, 150) * 1.6
             let speed = Float(pps / Double(Link.period))
 
+            let resized = link.size != bounds.size
+            let path = Self.path(spec)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            let geometryChanged = link.spec.map { $0.from != spec.from || $0.to != spec.to || $0.shape != spec.shape } ?? true
-            if geometryChanged || link.size != bounds.size {
-                let path = Self.path(spec)
+            if resized {
                 link.gradient.frame = bounds
                 link.band.frame = link.gradient.bounds
                 link.clock.frame = bounds
@@ -197,10 +226,6 @@ final class FlowLayerView: NSView {
                 link.dots.path = path
                 link.size = bounds.size
             }
-            if bounds.width > 0, bounds.height > 0 {
-                link.gradient.startPoint = CGPoint(x: spec.from.x / bounds.width, y: spec.from.y / bounds.height)
-                link.gradient.endPoint = CGPoint(x: spec.to.x / bounds.width, y: spec.to.y / bounds.height)
-            }
             CATransaction.commit()
 
             // Smoothly morph widths, colours and visibility.
@@ -208,6 +233,11 @@ final class FlowLayerView: NSView {
             CATransaction.setAnimationDuration(0.6)
             CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
             link.band.lineWidth = width
+            if !resized { link.band.path = path }
+            if bounds.width > 0, bounds.height > 0 {
+                link.gradient.startPoint = CGPoint(x: spec.from.x / bounds.width, y: spec.from.y / bounds.height)
+                link.gradient.endPoint = CGPoint(x: spec.to.x / bounds.width, y: spec.to.y / bounds.height)
+            }
             link.gradient.colors = active
                 ? [spec.fromColor.cgColor, spec.toColor.cgColor]
                 : [Palette.idle.withAlphaComponent(0.35).cgColor, Palette.idle.withAlphaComponent(0.35).cgColor]
@@ -219,6 +249,7 @@ final class FlowLayerView: NSView {
             CATransaction.begin()
             CATransaction.setAnimationDuration(0.6 * Double(link.clock.speed))
             link.dots.lineWidth = dotWidth
+            if !resized { link.dots.path = path }
             link.dots.opacity = active ? 1 : 0
             CATransaction.commit()
 

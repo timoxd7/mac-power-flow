@@ -91,9 +91,9 @@ struct PowerFlowApp: App {
     var body: some Scene {
         Window("Power Flow", id: "main") {
             ContentView(model: delegate.model)
-                .frame(minWidth: 640, minHeight: 540)
+                .frame(minWidth: 980, minHeight: 600)
         }
-        .defaultSize(width: 720, height: 580)
+        .defaultSize(width: 1020, height: 660)
         .windowResizability(.contentMinSize)
 
         Settings {
@@ -113,7 +113,7 @@ struct ContentView: View {
                 FlowDiagram(sample: s, scale: model.scale)
                     .padding(.horizontal, 8)
                     .padding(.top, 8)
-                    .frame(minHeight: 330)
+                    .frame(minHeight: 400)
             } else {
                 ContentUnavailableView("No power telemetry",
                                        systemImage: "bolt.slash",

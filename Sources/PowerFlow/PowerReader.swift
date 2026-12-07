@@ -2,6 +2,56 @@ import Foundation
 import IOKit
 import CSMC
 
+/// One consumer inside "System".
+struct PowerComponent: Equatable, Identifiable {
+    enum Kind: String, CaseIterable {
+        case cpu, gpu, ane, dram, dcs, fabric, soc, display, rest
+    }
+
+    var kind: Kind
+    var watts: Double
+    var id: Kind { kind }
+
+    var title: String {
+        switch kind {
+        case .cpu: "CPU"
+        case .gpu: "GPU"
+        case .ane: "Neural Engine"
+        case .dram: "Memory"
+        case .dcs: "Memory controller"
+        case .fabric: "Other SoC"
+        case .soc: "SoC"
+        case .display: "Display"
+        case .rest: "Rest of system"
+        }
+    }
+
+    var detail: String {
+        switch kind {
+        case .dram: "DRAM"
+        case .dcs: "DCS/PHY"
+        case .fabric: "fabric, media"
+        case .display: "backlight"
+        case .rest: "I/O, VRM, audio"
+        default: ""
+        }
+    }
+
+    var icon: String {
+        switch kind {
+        case .cpu: "cpu"
+        case .gpu: "cube.transparent"
+        case .ane: "brain"
+        case .dram: "memorychip"
+        case .dcs: "arrow.left.arrow.right"
+        case .fabric: "point.3.connected.trianglepath.dotted"
+        case .soc: "cpu"
+        case .display: "sun.max.fill"
+        case .rest: "ellipsis.circle"
+        }
+    }
+}
+
 /// One snapshot of where power comes from and where it goes. All power values are in watts.
 struct PowerSample: Equatable {
     var timestamp = Date()
@@ -36,6 +86,9 @@ struct PowerSample: Equatable {
     var cycleCount: Int = 0
     var healthPercent: Int = 0
 
+    /// Breakdown of `system`, top to bottom as drawn. Empty when no telemetry is available.
+    var components: [PowerComponent] = []
+
     var batteryCharging: Double { max(0, battery) }
     var batteryDischarging: Double { max(0, -battery) }
 }
@@ -47,6 +100,8 @@ struct PowerSample: Equatable {
 final class PowerReader {
     private var service: io_service_t = IO_OBJECT_NULL
     private let hasSMC: Bool
+    private let hasCLPC: Bool
+    private var soc = [Double](repeating: 0, count: Int(CLPC_COUNT))
     private var slow = PowerSample()
     private var lastSlowRead = Date.distantPast
     private var lastExternalConnected = false
@@ -56,6 +111,7 @@ final class PowerReader {
     init() {
         service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
         hasSMC = smc_open()
+        hasCLPC = clpc_open()
     }
 
     deinit {
@@ -127,6 +183,39 @@ final class PowerReader {
         lastExternalConnected = s.adapterConnected
     }
 
+    /// Splits system power into SoC blocks (CLPC energy counters), display backlight (SMC `PDBR`)
+    /// and whatever remains. Without CLPC, falls back to the SMC SoC rail (`PHPC`).
+    private func components(system: Double) -> [PowerComponent] {
+        let display = max(0, smc("PDBR") ?? 0)
+        var list: [PowerComponent] = []
+        var accounted = display
+
+        var values = soc
+        if hasCLPC, values.withUnsafeMutableBufferPointer({ clpc_sample($0.baseAddress) }) {
+            soc = values
+        }
+        if hasCLPC {
+            let cpu = soc[Int(CLPC_CPU)], gpu = soc[Int(CLPC_GPU)], ane = soc[Int(CLPC_ANE)]
+            let dram = soc[Int(CLPC_DRAM)], dcs = soc[Int(CLPC_DCS)], package = soc[Int(CLPC_PACKAGE)]
+            let parts = cpu + gpu + ane + dram + dcs
+            list = [
+                PowerComponent(kind: .cpu, watts: cpu),
+                PowerComponent(kind: .gpu, watts: gpu),
+                PowerComponent(kind: .ane, watts: ane),
+                PowerComponent(kind: .dram, watts: dram),
+                PowerComponent(kind: .dcs, watts: dcs),
+                PowerComponent(kind: .fabric, watts: max(0, package - parts)),
+            ]
+            accounted += max(package, parts)
+        } else if let socRail = smc("PHPC"), socRail > 0 {
+            list = [PowerComponent(kind: .soc, watts: socRail)]
+            accounted += socRail
+        }
+        list.append(PowerComponent(kind: .display, watts: display))
+        list.append(PowerComponent(kind: .rest, watts: max(0, system - accounted)))
+        return list
+    }
+
     func read() -> PowerSample {
         guard service != IO_OBJECT_NULL else { return PowerSample() }
 
@@ -153,12 +242,16 @@ final class PowerReader {
             // Battery = what comes in minus what the system uses (positive = charging).
             // (SMC `PPBR` only covers the discharge rail, so it can't be used while charging.)
             s.battery = s.input - s.system
+            // The two SMC sensors disagree by a watt or so; if the battery itself reports no
+            // current, a small imbalance is measurement noise, not charging.
+            if abs(s.battery) < 2.5 && abs(s.batteryAmps) < 0.05 { s.battery = 0 }
             s.loss = s.input * lossRatio
         } else {
             s.loss = s.adapterConnected ? s.input * lossRatio : 0
         }
 
         if !s.adapterConnected { s.input = 0; s.loss = 0; s.adapterName = nil; s.adapterWatts = 0 }
+        if s.hasTelemetry { s.components = components(system: s.system) }
         if abs(s.battery) < 0.1 { s.battery = 0 }
         s.wall = s.adapterConnected ? s.input + s.loss : 0
         return s

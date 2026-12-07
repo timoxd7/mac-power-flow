@@ -62,12 +62,68 @@ struct HubNode: View {
         ZStack {
             Circle().fill(.regularMaterial)
             Circle().strokeBorder(tint.opacity(0.6), lineWidth: 1.5)
-            Image(systemName: "laptopcomputer")
-                .font(.system(size: 26, weight: .medium))
+            Image(systemName: "bolt.fill")
+                .font(.system(size: 24, weight: .medium))
                 .foregroundStyle(.primary)
         }
         .frame(width: FlowLayout.hubSize, height: FlowLayout.hubSize)
         .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
+    }
+}
+
+extension PowerComponent {
+    var color: NSColor {
+        switch kind {
+        case .cpu, .soc: Palette.cpu
+        case .gpu: Palette.gpu
+        case .ane: Palette.ane
+        case .dram: Palette.dram
+        case .dcs: Palette.dcs
+        case .fabric: Palette.fabric
+        case .display: Palette.display
+        case .rest: Palette.rest
+        }
+    }
+}
+
+/// Compact one-line card for a component of System.
+struct ComponentCard: View {
+    var component: PowerComponent
+    var share: Double
+
+    var body: some View {
+        let active = component.watts >= 0.1
+        let tint = Color(component.color)
+        HStack(spacing: 8) {
+            Image(systemName: component.icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(active ? tint : .secondary)
+                .frame(width: 18)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(component.title)
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+                Text(String(format: "%.0f %%", share * 100) + (component.detail.isEmpty ? "" : " · " + component.detail))
+                    .font(.system(size: 9))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Text(Fmt.watts(component.watts))
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(active ? .primary : .secondary)
+                .fixedSize()
+                .layoutPriority(1)
+        }
+        .padding(.horizontal, 9)
+        .frame(width: FlowLayout.componentCard.width, height: FlowLayout.componentCard.height)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(active ? tint.opacity(0.5) : Color.secondary.opacity(0.2), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.1), radius: 4, y: 1)
     }
 }
 
@@ -79,7 +135,17 @@ struct FlowDiagram: View {
         let s = sample
         let hubColor = s.batteryDischarging > s.input ? Palette.battery : Palette.adapter
         let charging = s.battery >= 0
-        return [
+        // Component bands leave System stacked like a Sankey: each band's slot is as thick as its flow.
+        let widths = s.components.map { FlowLayerView.bandWidth($0.watts, scale: scale) }
+        var y = L.system.y - widths.reduce(0, +) / 2
+        var componentSpecs: [FlowSpec] = []
+        for (i, c) in s.components.enumerated() where i < L.components.count {
+            let from = CGPoint(x: L.system.x, y: y + widths[i] / 2)
+            y += widths[i]
+            componentSpecs.append(FlowSpec(watts: c.watts, from: from, to: L.components[i],
+                                           fromColor: Palette.system, toColor: c.color, shape: .sCurve))
+        }
+        return componentSpecs + [
             FlowSpec(watts: s.input, from: L.adapter, to: L.hub,
                      fromColor: Palette.adapter, toColor: Palette.adapter, shape: .sCurve),
             FlowSpec(watts: s.loss, from: L.adapter, to: L.loss,
@@ -129,8 +195,8 @@ struct FlowDiagram: View {
 
     var body: some View {
         GeometryReader { geo in
-            let L = FlowLayout(size: geo.size)
             let s = sample
+            let L = FlowLayout(size: geo.size, componentCount: s.components.count)
             ZStack(alignment: .topLeading) {
                 FlowLayers(specs: specs(L), scale: scale, size: geo.size)
                     .frame(width: geo.size.width, height: geo.size.height)
@@ -160,9 +226,16 @@ struct FlowDiagram: View {
                 HubNode(tint: Color(s.batteryDischarging > s.input ? Palette.battery : Palette.adapter))
                     .position(L.hub)
 
-                NodeCard(icon: "cpu", title: "System",
+                ForEach(Array(s.components.enumerated()), id: \.element.id) { i, c in
+                    if i < L.components.count {
+                        ComponentCard(component: c, share: s.system > 0 ? c.watts / s.system : 0)
+                            .position(L.components[i])
+                    }
+                }
+
+                NodeCard(icon: "laptopcomputer", title: "System",
                          value: Fmt.watts(s.system),
-                         subtitle: s.hasTelemetry ? "SoC, display, I/O" : "estimated",
+                         subtitle: s.hasTelemetry ? "total consumption" : "estimated",
                          tint: Color(Palette.system), active: s.system > 0.1)
                     .position(L.system)
 
