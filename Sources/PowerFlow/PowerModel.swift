@@ -49,6 +49,10 @@ final class PowerModel {
     /// Per-process attribution; only sampled while the process panel is shown and visible.
     private(set) var processes = ProcessSnapshot()
     private(set) var processesReady = false
+    /// Seconds of data behind the current process averages (may be less than the window at first).
+    private(set) var processCoverage: Double = 0
+    @ObservationIgnored private var processIntervals: [ProcessMonitor.Interval] = []
+    @ObservationIgnored private var processWindowApplied: Double = 0
     @ObservationIgnored private let processMonitor = ProcessMonitor()
 
     @ObservationIgnored var onSample: ((PowerSample) -> Void)?
@@ -61,6 +65,7 @@ final class PowerModel {
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
     @ObservationIgnored private var interval: Double = 0
+
 
     private static var historyCapacity: Int {
         let s = AppSettings.shared
@@ -87,6 +92,10 @@ final class PowerModel {
 
     private func applySettings() {
         let settings = AppSettings.shared
+        if settings.processWindow != processWindowApplied {
+            processWindowApplied = settings.processWindow
+            aggregateProcesses()
+        }
         if settings.updateInterval != interval {
             interval = settings.updateInterval
             timer?.invalidate()
@@ -122,19 +131,44 @@ final class PowerModel {
 
     private func sampleProcesses(_ s: PowerSample) {
         guard AppSettings.shared.showProcesses, windowVisible else {
-            if processesReady {
+            if processesReady || !processIntervals.isEmpty {
                 processMonitor.reset()
+                processIntervals.removeAll()
                 processesReady = false
                 processes = ProcessSnapshot()
+                processCoverage = 0
             }
             return
         }
         let cpu = s.components.first { $0.kind == .cpu }?.watts ?? 0
         let gpu = s.components.first { $0.kind == .gpu }?.watts ?? 0
-        if let snapshot = processMonitor.sample(cpuWatts: cpu, gpuWatts: gpu) {
-            processes = snapshot
-            processesReady = true
+        guard let interval = processMonitor.measure(cpuWatts: cpu, gpuWatts: gpu) else { return }
+        processIntervals.append(interval)
+        // Keep just enough history for the longest window.
+        let maxWindow = AppSettings.processWindows.last!.seconds
+        var kept = processIntervals.reduce(0) { $0 + $1.seconds }
+        var drop = 0
+        while drop < processIntervals.count - 1, kept - processIntervals[drop].seconds >= maxWindow {
+            kept -= processIntervals[drop].seconds
+            drop += 1
         }
+        if drop > 0 { processIntervals.removeFirst(drop) }
+        aggregateProcesses()
+    }
+
+    /// Recomputes the list for the selected averaging window.
+    private func aggregateProcesses() {
+        guard !processIntervals.isEmpty else { return }
+        let window = AppSettings.shared.processWindow
+        var start = processIntervals.count - 1
+        var covered = processIntervals[start].seconds
+        while window > 0, start > 0, covered + processIntervals[start - 1].seconds <= window + 0.5 {
+            start -= 1
+            covered += processIntervals[start].seconds
+        }
+        processes = processMonitor.aggregate(processIntervals[start...])
+        processCoverage = covered
+        processesReady = true
     }
 
     /// Called when the panel is opened so the first numbers appear after one interval.

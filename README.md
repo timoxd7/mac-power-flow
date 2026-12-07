@@ -22,7 +22,9 @@
 - Live values every second (wall, adapter loss, input V/A, system, battery), battery %, health, cycles
 - Per-process power (list icon, bottom right): expands the window with a live list of which processes
   the power flows into — measured CPU watts per process, GPU watts split by GPU time, plus the CPU
-  power of root/system processes that macOS doesn't expose per process without root
+  power of root/system processes that macOS doesn't expose per process without root.
+  Values can be averaged over Instant / 2 s / 5 s / 10 s / 30 s / 1 min / 5 min / 10 min
+  (energy ÷ time, so short spikes and processes that already exited still count)
 - History chart (3 / 10 / 30 minutes)
 - Menu bar readout (system, wall, input or battery power)
 - Settings (gear icon, bottom right, or ⌘,): closing behaviour (quit / keep in menu bar /
@@ -55,6 +57,14 @@ Requires Xcode / Swift 6 command line tools, macOS 14+.
 
 The `PowerTelemetryData` in the IORegistry is only republished every ~30–60 s, so it is not used for
 live flows. Everything is read-only and needs no privileges.
+
+To see every process individually (WindowServer, kernel_task, daemons) instead of the
+"System processes & kernel" remainder, the app can be started as root — settings are then stored
+for root, and it runs as long as the terminal command does:
+
+```sh
+sudo "build/Power Flow.app/Contents/MacOS/PowerFlow"
+```
 
 On macOS 27 the IOReport "Energy Model" CPU/DRAM/ANE counters are only refreshed for entitled
 samplers (they look frozen to everyone else), so the SoC breakdown reads the ungated AppleCLPC

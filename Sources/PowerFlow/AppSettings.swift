@@ -62,6 +62,13 @@ final class AppSettings {
     var historyMinutes: Int { didSet { save("historyMinutes", historyMinutes) } }
     /// Whether the per-process panel is expanded (remembered across launches).
     var showProcesses: Bool { didSet { save("showProcesses", showProcesses) } }
+    /// Averaging window of the process list in seconds; 0 = instant (last sample).
+    var processWindow: Double { didSet { save("processWindow", processWindow) } }
+
+    static let processWindows: [(seconds: Double, title: String)] = [
+        (0, "Instant"), (2, "2 s"), (5, "5 s"), (10, "10 s"), (30, "30 s"),
+        (60, "1 min"), (300, "5 min"), (600, "10 min"),
+    ]
 
     /// The menu bar item is required whenever closing the window keeps the app running,
     /// otherwise there would be no way back to it.
@@ -76,6 +83,8 @@ final class AppSettings {
         let minutes = defaults.integer(forKey: "historyMinutes")
         historyMinutes = [3, 10, 30].contains(minutes) ? minutes : 3
         showProcesses = defaults.bool(forKey: "showProcesses")
+        let window = defaults.double(forKey: "processWindow")
+        processWindow = Self.processWindows.contains { $0.seconds == window } ? window : 0
     }
 
     private func save(_ key: String, _ value: Any) {

@@ -130,7 +130,8 @@ struct ContentView: View {
 
             if AppSettings.shared.showProcesses {
                 Divider()
-                ProcessListView(snapshot: model.processes, ready: model.processesReady, systemWatts: s.system)
+                ProcessListView(snapshot: model.processes, ready: model.processesReady, systemWatts: s.system,
+                                coverage: model.processCoverage)
                     .frame(minHeight: ProcessPanel.minHeight)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)

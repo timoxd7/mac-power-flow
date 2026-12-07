@@ -46,19 +46,36 @@ final class ProcessMonitor {
         return Double(tb.numer) / Double(tb.denom)
     }()
 
-    /// Forget history (e.g. after the panel was hidden for a while).
+    /// Energy one process used during one sampling interval.
+    struct Entry {
+        /// CPU energy in joules; nil when the process can't be read without root.
+        var cpuJoules: Double?
+        var gpuJoules: Double
+        var cpuSeconds: Double
+    }
+
+    /// One sampling interval: per-process energy plus the CPU energy nobody could be credited with.
+    struct Interval {
+        var seconds: Double
+        var entries: [pid_t: Entry]
+        var unattributedJoules: Double
+        var unreadable: Int
+    }
+
+    /// Forget counter baselines (e.g. after the panel was hidden for a while).
     func reset() {
         previousCPU.removeAll()
         previousGPU.removeAll()
         lastTime = 0
     }
 
-    func sample(cpuWatts: Double, gpuWatts: Double, limit: Int = 40) -> ProcessSnapshot? {
+    /// Measures the interval since the previous call. `cpuWatts` / `gpuWatts` are the measured
+    /// SoC totals for that interval; GPU power is split by GPU time share.
+    func measure(cpuWatts: Double, gpuWatts: Double) -> Interval? {
         let now = mach_absolute_time()
         let seconds = lastTime == 0 ? 0 : Double(now - lastTime) * timebase / 1e9
         lastTime = now
 
-        // CPU energy per readable process.
         let count = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size)))
         var currentCPU: [pid_t: CPUState] = [:]
         currentCPU.reserveCapacity(count)
@@ -83,7 +100,6 @@ final class ProcessMonitor {
         defer {
             previousCPU = currentCPU
             previousGPU = currentGPU
-            pathCache = pathCache.filter { currentCPU[$0.key] != nil || currentGPU[$0.key] != nil }
         }
         guard seconds > 0.2 else { return nil }
 
@@ -93,30 +109,73 @@ final class ProcessMonitor {
             let d = Double(t &- (previousGPU[pid] ?? t))
             if d > 0, d < seconds * 1e9 * 4 { gpuDelta[pid] = d; gpuDeltaSum += d }
         }
+        let gpuJoulesTotal = gpuWatts * seconds
 
-        var rows: [ProcessPower] = []
+        var entries: [pid_t: Entry] = [:]
         var attributedCPU = 0.0
         for (pid, cur) in currentCPU {
             guard let prev = previousCPU[pid] else { continue }
-            let cpuW = Double(cur.energy &- prev.energy) / 1e9 / seconds
-            let cpuPct = Double(cur.cpuTime &- prev.cpuTime) * timebase / 1e9 / seconds * 100
-            guard cpuW.isFinite, cpuW >= 0, cpuW < 500 else { continue }
-            attributedCPU += cpuW
-            let gpuW = gpuDeltaSum > 0 ? gpuWatts * (gpuDelta[pid] ?? 0) / gpuDeltaSum : 0
-            if cpuW + gpuW >= 0.01 {
-                rows.append(makeRow(pid: pid, cpuPercent: cpuPct, cpuWatts: cpuW, gpuWatts: gpuW))
+            let cpuJ = Double(cur.energy &- prev.energy) / 1e9
+            let cpuSec = Double(cur.cpuTime &- prev.cpuTime) * timebase / 1e9
+            guard cpuJ.isFinite, cpuJ >= 0, cpuJ < 500 * seconds else { continue }
+            attributedCPU += cpuJ
+            let gpuJ = gpuDeltaSum > 0 ? gpuJoulesTotal * (gpuDelta[pid] ?? 0) / gpuDeltaSum : 0
+            // Skip processes that did (almost) nothing to keep long windows small.
+            if cpuJ + gpuJ >= 0.0005 {
+                entries[pid] = Entry(cpuJoules: cpuJ, gpuJoules: gpuJ, cpuSeconds: cpuSec)
+                remember(pid)
             }
         }
         // GPU users whose CPU side we can't read (WindowServer, daemons).
         for (pid, d) in gpuDelta where currentCPU[pid] == nil && gpuDeltaSum > 0 {
-            let gpuW = gpuWatts * d / gpuDeltaSum
-            if gpuW >= 0.01 { rows.append(makeRow(pid: pid, cpuPercent: 0, cpuWatts: nil, gpuWatts: gpuW)) }
+            let gpuJ = gpuJoulesTotal * d / gpuDeltaSum
+            if gpuJ >= 0.0005 {
+                entries[pid] = Entry(cpuJoules: nil, gpuJoules: gpuJ, cpuSeconds: 0)
+                remember(pid)
+            }
         }
+        return Interval(seconds: seconds, entries: entries,
+                        unattributedJoules: max(0, cpuWatts * seconds - attributedCPU),
+                        unreadable: unreadable)
+    }
 
+    /// Average power per process over the given intervals (energy ÷ covered time), so short
+    /// spikes and processes that already exited still count.
+    func aggregate<C: BidirectionalCollection>(_ intervals: C, limit: Int = 60) -> ProcessSnapshot where C.Element == Interval {
+        let total = intervals.reduce(0) { $0 + $1.seconds }
+        guard total > 0 else { return ProcessSnapshot() }
+        var sums: [pid_t: Entry] = [:]
+        var unattributed = 0.0
+        for interval in intervals {
+            unattributed += interval.unattributedJoules
+            for (pid, e) in interval.entries {
+                var acc = sums[pid] ?? Entry(cpuJoules: nil, gpuJoules: 0, cpuSeconds: 0)
+                if let c = e.cpuJoules { acc.cpuJoules = (acc.cpuJoules ?? 0) + c }
+                acc.gpuJoules += e.gpuJoules
+                acc.cpuSeconds += e.cpuSeconds
+                sums[pid] = acc
+            }
+        }
+        // Identities are only needed for processes still inside the window.
+        pathCache = pathCache.filter { sums[$0.key] != nil }
+
+        var rows: [ProcessPower] = []
+        rows.reserveCapacity(sums.count)
+        for (pid, e) in sums {
+            let cpuW = e.cpuJoules.map { $0 / total }
+            let gpuW = e.gpuJoules / total
+            guard (cpuW ?? 0) + gpuW >= 0.005 else { continue }
+            rows.append(makeRow(pid: pid, cpuPercent: e.cpuSeconds / total * 100, cpuWatts: cpuW, gpuWatts: gpuW))
+        }
         rows.sort { $0.total > $1.total }
         return ProcessSnapshot(processes: Array(rows.prefix(limit)),
-                               unattributedCPU: max(0, cpuWatts - attributedCPU),
-                               unreadableCount: unreadable)
+                               unattributedCPU: unattributed / total,
+                               unreadableCount: intervals.last?.unreadable ?? 0)
+    }
+
+    /// Resolve names while the process is alive; averaged rows may outlive it.
+    private func remember(_ pid: pid_t) {
+        if pathCache[pid] == nil { _ = identity(pid) }
     }
 
     private struct Identity { var name: String; var appName: String?; var appPath: String?; var detail: String? }

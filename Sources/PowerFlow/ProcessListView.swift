@@ -25,6 +25,15 @@ struct ProcessListView: View {
     var snapshot: ProcessSnapshot
     var ready: Bool
     var systemWatts: Double
+    var coverage: Double
+    @Bindable private var settings = AppSettings.shared
+
+    private var coverageText: String? {
+        let window = settings.processWindow
+        guard window > 0, ready, coverage + 0.5 < window else { return nil }
+        let s = Int(coverage.rounded())
+        return "collected \(s / 60):" + String(format: "%02d", s % 60) + " so far"
+    }
 
     private enum Row: Identifiable {
         case process(ProcessPower)
@@ -63,7 +72,26 @@ struct ProcessListView: View {
                     .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
-                Spacer(minLength: 0)
+                    .truncationMode(.tail)
+                Spacer(minLength: 8)
+                if let text = coverageText {
+                    Text(text)
+                        .font(.system(size: 10))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                }
+                Text("Average")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                Picker("Average", selection: $settings.processWindow) {
+                    ForEach(AppSettings.processWindows, id: \.seconds) { Text($0.title).tag($0.seconds) }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
+                .help("Average each process's power over this time window")
             }
             header
             if !ready {
@@ -132,6 +160,11 @@ private struct ProcessRow: View {
     static let numWidth: CGFloat = 62
     static let barWidth: CGFloat = 140
 
+    /// Two decimals below 1 W so small consumers still rank visibly.
+    static func watts(_ w: Double) -> String {
+        w < 1 ? String(format: "%.2f W", w) : Fmt.watts(w)
+    }
+
     var process: ProcessPower
     var maxTotal: Double
     var systemWatts: Double
@@ -160,7 +193,7 @@ private struct ProcessRow: View {
                 .frame(width: Self.numWidth, alignment: .trailing)
             HStack(spacing: 8) {
                 PowerBar(cpu: p.cpuWatts ?? 0, gpu: p.gpuWatts, maxTotal: maxTotal)
-                Text(Fmt.watts(p.total))
+                Text(Self.watts(p.total))
                     .fontWeight(.semibold)
                     .frame(width: Self.numWidth, alignment: .trailing)
             }
@@ -197,7 +230,7 @@ private struct UnattributedRow: View {
             Text("—").frame(width: ProcessRow.numWidth, alignment: .trailing)
             HStack(spacing: 8) {
                 PowerBar(cpu: watts, gpu: 0, maxTotal: maxTotal)
-                Text(Fmt.watts(watts))
+                Text(ProcessRow.watts(watts))
                     .fontWeight(.semibold)
                     .frame(width: ProcessRow.numWidth, alignment: .trailing)
             }
